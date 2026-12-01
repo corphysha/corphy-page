@@ -1,0 +1,58 @@
+---
+title: "Linux 7.4-rc5 發布：從 ext4 自我測試讀懂核心變更量"
+description: "ext4 測試與舊驅動程式的移除拉高了變更行數；另兩筆 ext4 修正則直接關係到檔案系統復原時如何回報錯誤。"
+date: 2026-12-01
+tags: ["daily-digest", "linux", "ext4"]
+draft: false
+---
+
+## 涵蓋範圍與方法
+
+本期聚焦台北時間 11 月 30 日發布的 Linux 7.4-rc5。版本與提交項目以核心郵件論壇的公告為準，並對照 Phoronix 與 OSTechNix 的報導。
+
+## 重大頭條
+
+### Linux 7.4-rc5 的變更量，得把測試與驅動程式分開看
+
+Linus Torvalds 在[發布公告](https://lwn.net/Articles/1110301/)點出兩個影響統計的項目：ext4 自我測試，以及整個 `vme_user` 驅動程式的移除。一個改的是檢查核心行為的程式，另一個刪去既有功能；兩者在 Git 的行數統計裡都有分量，對使用者的意義卻不同。即使扣除這兩項，Torvalds 仍認為這次更新比開發週期走到第五個候選版時常見的規模大。對負責驗證新版核心的團隊來說，按使用的子系統挑測試，比照變更行數分配工時更合理。
+
+## 快速重點
+
+- [Phoronix](https://www.phoronix.com/news/Linux-7.4-rc5-Released) 指出，移除的是 staging 目錄裡的 `vme_user`，並非宣布核心不再支援整個 VME 匯流排。
+- [OSTechNix](https://ostechnix.com/linux-kernel-7-4-rc5-released/) 整理的驅動程式變更主要集中在 GPU、網路與 USB；[公告](https://lwn.net/Articles/1110301/)則把 KVM 列為架構相關更新的大宗。
+
+## 細節說明
+
+### ext4 的測試變了，復原時的錯誤處理也變了
+
+[本版提交清單](https://lwn.net/Articles/1110301/)裡，兩筆 ext4 修正分別處理 fast commit 重建點陣圖，以及重播建立操作時的錯誤傳遞。這和修改自我測試是兩件事。重播的工作是讓檔案系統根據已記錄的操作恢復狀態；如果其中一步失敗，呼叫端需要知道，才不會把未完成的操作當成成功。只測正常掛載、建立檔案再卸載，不能證明復原時的錯誤會一路傳回。審查這兩筆修改時，可以先把實作與測試分開，再沿著提交差異查看哪些呼叫端開始檢查回傳值。
+
+以下指令適用於已取得兩個版本標籤的 Linux Git 工作目錄，只讀取提交紀錄：
+
+```bash
+# 比較相鄰候選版，不把整個 7.4 開發週期算進來
+git diff --stat v7.4-rc4 v7.4-rc5 -- fs/ext4/
+git diff --stat v7.4-rc4 v7.4-rc5 -- tools/testing/selftests/
+
+# 只看修改 ext4 實作、且提交標題提到錯誤傳遞的差異
+git log -p --grep='ext4: propagate errors' v7.4-rc4..v7.4-rc5 -- fs/ext4/
+```
+
+第二行統計所有核心自我測試，不能直接當作 ext4 的測試行數。最後一行則用路徑和提交訊息縮小範圍，適合核對特定修正，不是完整的 ext4 更新清單。
+
+## 值得追蹤的版本
+
+[7.4-rc5](https://lwn.net/Articles/1110301/) 是供測試的候選版。評估是否升級正式環境時，應另核對穩定版公告與發行版提供的核心套件；這封郵件沒有承諾正式版日期。
+
+## 參考來源
+
+| 原文 | 發布日期（來源當地） | 閱讀限制 |
+| --- | --- | --- |
+| [Linux 7.4-rc5](https://lwn.net/Articles/1110301/) | 2026-11-29 | 公開郵件 |
+| [Linux 7.4-rc5 Released: "Another Huge RC" With All The AI Activity](https://www.phoronix.com/news/Linux-7.4-rc5-Released) | 2026-11-29 | 無付費牆 |
+| [Linux Kernel 7.4 RC5 Arrives: Large Candidate, Code Cleanups, and LLM Error-Path Fixes](https://ostechnix.com/linux-kernel-7-4-rc5-released/) | 2026-11-30 | 無付費牆 |
+
+## 延伸閱讀方向
+
+- ext4 fast commit 的記錄格式與重播順序
+- 核心自我測試與錯誤注入的測試範圍
