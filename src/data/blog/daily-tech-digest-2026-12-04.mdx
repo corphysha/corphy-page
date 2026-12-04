@@ -1,0 +1,72 @@
+---
+title: "Aurora PostgreSQL 預覽資料庫分支，Amazon Ergo 開放模型權重"
+description: "Aurora 讓每個 pull request 在獨立端點測試資料庫遷移；Ergo 的推論數據則要區分一般服務與專用硬體。"
+date: 2026-12-04
+tags: ["daily-digest", "postgresql", "aws", "ai"]
+draft: false
+---
+
+## 涵蓋範圍與方法
+
+本期選讀 re:Invent 的兩項發布。資料庫版本與區域以 AWS 公告為準；模型速度另對照媒體訪談，區分廠商測得的輸出速率與應用程式實際完成工作的時間。
+
+## 重大頭條
+
+### 每個 pull request 可以有自己的 Aurora 資料庫
+
+AWS 於 12 月 2 日開放 [Aurora PostgreSQL 資料庫分支預覽](https://aws.amazon.com/about-aws/whats-new/2026/12/aurora-postgresql-branching-preview/)。兩個團隊若同時修改同一張表，在共用測試資料庫上，先執行的遷移可能改變另一組測試的起始條件。現在兩組可以各自連到獨立端點，從正式資料測試自己的遷移，不必排隊，也不必先複製整座資料庫。[SiliconANGLE](https://siliconangle.com/2026/12/02/aws-adds-four-features-that-adapt-the-aurora-database-to-the-demands-of-ai-agents/) 與 [The Register](https://www.theregister.com/databases/2026/12/03/aws-gives-ai-coding-agents-their-own-postgresql-playgrounds/5314246) 均確認分支有獨立的運算資源。
+
+### Ergo 可以下載權重，Turbo 的速度不能直接套用到自架環境
+
+Amazon 於 12 月 1 日宣布 [Ergo 在 Bedrock 正式供應](https://aws.amazon.com/blogs/aws/aws-builds-for-more-ambitious-agents/)，也開放企業下載權重。對不能把程式碼送到外部推論服務的團隊，兩種部署方式的差別在於誰能接觸提示內容、誰負責維運硬體。[TechCrunch](https://techcrunch.com/2026/12/01/amazon-releases-its-first-open-weight-model-ergo-to-protect-enterprise-exhaust/) 與 [Axios](https://www.axios.com/2026/12/01/amazon-ai-price-wars-ergo-open-weight-model) 的採訪也指出，Amazon 公布的最高速度來自特定硬體，並非下載同一組權重就能重現。
+
+## 快速重點
+
+- [Aurora 分支預覽](https://aws.amazon.com/about-aws/whats-new/2026/12/aurora-postgresql-branching-preview/)限 PostgreSQL 17 以上，目前開放俄亥俄、法蘭克福與孟買區域。分支功能本身不另收費，運算用量及分支內變更的資料仍須付費。
+- [Axios 的訪談](https://www.axios.com/2026/12/01/amazon-ai-price-wars-ergo-open-weight-model)列出 Ergo 的兩個參數量：總計 1.1 兆，每次運算啟用 550 億。後者描述的是參與運算的參數，不是整套權重的大小。
+
+## 細節說明
+
+### 分支隔離寫入，不等於資料已去識別化
+
+Aurora 使用寫入時複製。新分支可以讀取既有資料，測試新增或修改的內容只留在分支。分支沿用父叢集的資料庫使用者、角色與動態資料遮罩政策；原本能讀取敏感欄位的角色，不會因為改連測試端點就失去該權限。建立分支前，應先確認測試帳號實際能看到哪些欄位。分支閒置時運算容量可降至零，到了設定的存活期限才會刪除；停止運算和刪除資料是兩件事。
+
+假設應用程式準備將訂單的客戶編號設為必填。以下 SQL 適合在已確認的測試分支端點執行，表名與欄名為示例：
+
+```sql
+BEGIN;
+SELECT count(*) AS missing_customer
+FROM orders
+WHERE customer_id IS NULL;
+
+ALTER TABLE orders ALTER COLUMN customer_id SET NOT NULL;
+ROLLBACK;
+```
+
+若歷史訂單仍有空值，第一個查詢會列出受影響的筆數，第二個指令則會失敗。只在空白測試庫執行同一份遷移，看不出這個問題。即使分支測試通過，也不能據此斷言正式環境取得資料表鎖所需的時間相同。
+
+### 每秒輸出量與完成一次修正的時間
+
+依 [Axios](https://www.axios.com/2026/12/01/amazon-ai-price-wars-ergo-open-weight-model) 引述的廠商數據，Ergo 在 Trainium3 上每秒可輸出超過 400 個 token；Turbo 搭配有限預覽的 Trainium3SR 系統，最高達 2,200 個。這兩個數字都只計輸出，不包含讀取程式碼、等待測試或重試所花的時間。比較部署方式時，可以固定一批修正任務、測試套件及逾時上限。計時從收到任務開始，到修正通過測試為止，另列未完成的任務。若只計成功案例的平均耗時，一個常常提早放棄的模型也可能看起來很快。
+
+## 值得追蹤的版本與預覽
+
+- [Aurora PostgreSQL 17 以上](https://aws.amazon.com/about-aws/whats-new/2026/12/aurora-postgresql-branching-preview/) 是這次預覽的版本門檻。評估採用時，還要核對叢集所在區域，不能只看 PostgreSQL 主版本。
+- [Ergo 的正式供應公告](https://aws.amazon.com/blogs/aws/aws-builds-for-more-ambitious-agents/)與 [Turbo 的有限預覽](https://www.axios.com/2026/12/01/amazon-ai-price-wars-ergo-open-weight-model)是不同的供應狀態。採購估算應採用實際可取得的服務規格。
+
+## 參考來源
+
+| 原文 | 發布日期 | 閱讀限制 |
+| --- | --- | --- |
+| [Announcing database branching for Amazon Aurora PostgreSQL (Preview)](https://aws.amazon.com/about-aws/whats-new/2026/12/aurora-postgresql-branching-preview/) | 2026-12-02 | 查閱時無付費牆 |
+| [AWS adapts its Aurora database to the demands of AI agents](https://siliconangle.com/2026/12/02/aws-adds-four-features-that-adapt-the-aurora-database-to-the-demands-of-ai-agents/) | 2026-12-02 | 查閱時無付費牆 |
+| [AWS gives AI coding agents their own PostgreSQL playgrounds](https://www.theregister.com/databases/2026/12/03/aws-gives-ai-coding-agents-their-own-postgresql-playgrounds/5314246) | 2026-12-03 | 查閱時無付費牆 |
+| [Amazon releases its first open-weight model, Ergo, to protect enterprise 'exhaust'](https://techcrunch.com/2026/12/01/amazon-releases-its-first-open-weight-model-ergo-to-protect-enterprise-exhaust/) | 2026-12-01 | 查閱時無付費牆 |
+| [Amazon takes aim at giants in bet on cheaper AI](https://www.axios.com/2026/12/01/amazon-ai-price-wars-ergo-open-weight-model) | 2026-12-01 | 查閱時無付費牆 |
+| [AWS builds for more ambitious agents](https://aws.amazon.com/blogs/aws/aws-builds-for-more-ambitious-agents/) | 2026-12-01 | 查閱時無付費牆 |
+
+## 延伸閱讀方向
+
+- PostgreSQL 遷移對資料內容與鎖定時間的不同要求
+- 寫入時複製、資料遮罩與測試帳號的權限
+- 推論輸出速率與端到端任務成本的量測
