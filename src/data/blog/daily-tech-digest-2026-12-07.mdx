@@ -1,0 +1,69 @@
+---
+title: "F5 擬以約 7 億美元收購 Zenity：AI 代理有權呼叫 API，何時仍該擋下？"
+description: "拆解 F5 與 Zenity 的收購條件、代理權限與單次任務授權的差異，並追蹤 Claude Code 2.1.337 的 MCP 欄位變更。"
+date: 2026-12-07
+tags: ["daily-digest", "security", "ai", "mcp"]
+draft: false
+---
+
+## 涵蓋範圍與方法
+
+本期對照 F5 的交易公告與兩篇採訪，分開列出收購對價、員工留任股權，以及尚未交付的產品計畫。版本異動以 Anthropic 的發布紀錄為準。
+
+## 重大頭條
+
+[F5 於美國時間 12 月 3 日宣布擬收購 Zenity](https://investors.f5.com/news/news-details/2026/F5-to-Acquire-AI-Agent-Security-Leader-Zenity/)，收購對價約 7 億美元。這筆交易要處理的問題，可以用客服後台的一個按鈕說明：同一位客服人員既能查詢訂單，也能退款，但「查一下這筆訂單」並沒有授權代理按下退款鍵。即使每次 API 呼叫都通過身分驗證，仍可能執行錯誤的工作。
+
+Zenity 盤點代理可以使用的工具與資料，F5 則位在應用程式與 API 的流量路徑上。兩者結合的用意，是讓服務端在動作生效之前，有機會根據這次任務決定是否放行。[SiliconANGLE 的報導](https://siliconangle.com/2026/12/04/f5-to-acquire-ai-agent-security-specialist-zenity-for-700m/)說明了兩套產品各自看得見什麼；[CTech 的採訪](https://www.calcalistech.com/ctechnews/article/hyu3iwf8i)則區分了交易對價與留任安排。
+
+## 快速重點
+
+- [CTech](https://www.calcalistech.com/ctechnews/article/hyu3iwf8i) 標題的 9 億美元包含額外留任股權的估值，不是把收購對價從 7 億美元上修至 9 億美元。交易仍待主管機關核准並滿足其他交割條件。
+- [SiliconANGLE](https://siliconangle.com/2026/12/04/f5-to-acquire-ai-agent-security-specialist-zenity-for-700m/) 描述了兩種不同的處置：阻止單一動作，或停止整個代理。對於有權讀取資料、卻不該修改資料的代理，兩者對業務的影響不同。
+
+## 細節說明
+
+### 一張有效的憑證，回答不了兩個問題
+
+驗證憑證能確認請求來自哪個帳號。檢查帳號角色，可以知道它平時有沒有退款權限。但這兩步都沒有記錄客戶剛才要求的是查詢還是退款。若只留下成功的 HTTP 狀態碼，事後也無從判斷執行結果是否符合原始委託。稽核紀錄還需要把工具呼叫連回發起工作的使用者、工作階段，以及當時核准的動作。
+
+以下以 TypeScript 示意服務端如何限縮一次委託。範例不是 F5 或 Zenity 的 API；三個參數中的角色權限與委託範圍都必須取自受信任的服務端紀錄，不能讓代理自行填寫。
+
+```typescript
+type Action = "order.read" | "order.refund";
+type Grant = { orderId: string; actions: ReadonlySet<Action> };
+
+function permits(
+  role: ReadonlySet<Action>,
+  grant: Grant,
+  request: { orderId: string; action: Action },
+): boolean {
+  return role.has(request.action)
+    && grant.orderId === request.orderId
+    && grant.actions.has(request.action);
+}
+```
+
+即使角色包含 `order.refund`，只授權 `order.read` 的委託仍會拒絕退款。換成另一筆訂單，連讀取也不放行。這項檢查必須發生在寫入帳務之前；事後產生警示可以協助追查，卻不能撤回已送出的款項。
+
+### 收購時程不是功能上線日
+
+[F5](https://investors.f5.com/news/news-details/2026/F5-to-Acquire-AI-Agent-Security-Leader-Zenity/) 把代理端的政策與 API 前端的攔截列為整合方向。[CTech](https://www.calcalistech.com/ctechnews/article/hyu3iwf8i) 報導，F5 預期於其 2027 會計年度第二季完成交易。那是預估交割時間，不是客戶可以啟用整合功能的日期。對既有部署而言，更有用的驗收條件是：同一個代理改走另一個 API 入口時，原本的限制是否仍然有效？若控制點只涵蓋其中一條路徑，測試通過也只能證明該路徑受到保護。
+
+## 值得追蹤的版本
+
+[Claude Code 2.1.337](https://github.com/anthropics/claude-code/releases/tag/v2.1.337) 在傳給 hook 的 MCP 伺服器資訊新增 `built_in` 欄位。Claude Desktop 會用它標記自己的伺服器，其中有些能執行指令或操作電腦。這個欄位描述來源，不是授權決定；把「內建」直接對應成「一律允許」，仍會漏掉這次任務原本不該執行的動作。
+
+## 參考來源表
+
+| 原文 | 日期 | 閱讀限制 |
+| --- | --- | --- |
+| [F5 to Acquire AI Agent Security Leader Zenity](https://investors.f5.com/news/news-details/2026/F5-to-Acquire-AI-Agent-Security-Leader-Zenity/) | 12 月 3 日 | 公開 |
+| [F5 acquires Israeli AI security startup Zenity in $900 million deal](https://www.calcalistech.com/ctechnews/article/hyu3iwf8i) | 12 月 4 日 | 公開 |
+| [F5 to acquire AI agent security specialist Zenity for $700M](https://siliconangle.com/2026/12/04/f5-to-acquire-ai-agent-security-specialist-zenity-for-700m/) | 12 月 4 日 | 公開 |
+| [Claude Code v2.1.337](https://github.com/anthropics/claude-code/releases/tag/v2.1.337) | 12 月 4 日 UTC | 公開 |
+
+## 延伸閱讀方向
+
+- API 閘道與應用程式內部的物件層級授權
+- 如何將單次委託、工具參數與帳務異動串成可追查的紀錄
