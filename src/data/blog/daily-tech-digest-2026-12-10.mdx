@@ -1,0 +1,60 @@
+---
+title: "Cloudflare CLI 1.0 正式推出：Workers 可以部署測過的那份建置產物"
+description: "從 Build Output v1、帳號檢查到 Hono 遷移實測，拆解 cf 1.0 如何改變 Workers 的部署流程，以及預演結果的限制。"
+date: 2026-12-10
+tags: ["daily-digest", "cloudflare", "workers", "ci"]
+draft: false
+---
+
+## 涵蓋範圍與方法
+
+本期對照 Cloudflare 發布公告、App Developer Magazine 報導與一個 Hono Worker 的遷移紀錄。指令規格以公告為準；預演與實際設定檔的落差，僅限該專案的測試結果。
+
+## 重大頭條
+
+[Cloudflare 於 12 月 8 日推出 cf 1.0](https://developers.cloudflare.com/changelog/post/2026-12-08-general-availability/)，將它列為新舊專案的建議命令列工具。對維護 Workers 的團隊而言，最值得調整的是部署工作：CI 可以先建置、檢查輸出，再把同一份檔案交給部署工作，不必在核准上線後重新打包。[App Developer Magazine](https://appdevelopermagazine.com/cloudflare-cli-1.0-is-generally-available/) 整理了新工具與 Wrangler 的分工；[Ruban Karthick 的 Hono 實測](https://rubankarthick.com/blog/cloudflare-s-cf-cli-1-0-is-out-and-is-now-the-recommended-default-what-changes-f) 則發現，轉換設定檔並不會一併改掉專案原有的部署指令。
+
+## 快速重點
+
+- [API 指令的輸出分流](https://developers.cloudflare.com/changelog/post/2026-12-08-general-availability/)：標準輸出只寫 JSON，提示、進度與分頁資訊寫入標準錯誤。Shell 腳本可以解析資料，不必先刪除進度文字。
+- [設定檔改用 TypeScript](https://appdevelopermagazine.com/cloudflare-cli-1.0-is-generally-available/)：原本分散在多個環境區塊的設定，可以依部署模式選值。這不代表所有環境應共用帳號或資源識別碼。
+- [遷移預演不等於部署預演](https://rubankarthick.com/blog/cloudflare-s-cf-cli-1-0-is-out-and-is-now-the-recommended-default-what-changes-f)：前者呈現設定轉換，後者列出建置產物要使用的資源。兩者檢查的對象不同。
+
+## 細節說明
+
+### 為什麼同一個 Git commit 還不夠？
+
+Git commit 標示原始碼，不標示某次打包的結果。若測試與部署各跑一次建置，兩次工作讀到的環境變數可能不同。cf 的 Build Output v1 將產物寫到 `.cloudflare/output/v1/`。部署工作可以還原 CI 保存的這個目錄，再用 `--prebuilt` 指定既有產物。保存時必須包含隱藏目錄；只傳原始碼並不會把產物帶到下一個工作。
+
+```bash
+# 建置工作：完成後由 CI 保存 .cloudflare/output/v1/
+cf build
+
+# 部署工作：先還原上述目錄，再檢查本次部署會用到的繫結
+cf deploy --prebuilt --dry-run
+```
+
+核准後的部署指令是 `cf deploy --prebuilt`。[正式版的帳號檢查](https://developers.cloudflare.com/changelog/post/2026-12-08-general-availability/) 會比對環境變數 `CLOUDFLARE_ACCOUNT_ID` 與產物記載的 `accountId`。兩者不符時，CLI 在送出 API 請求前就停止。這也限定了「建置一次」的適用範圍：若測試與正式環境分屬不同帳號，不能只換環境變數，就假定原產物可以直接上線。
+
+### 轉換後，哪個指令還在呼叫 Wrangler？
+
+[Karthick 的測試專案](https://rubankarthick.com/blog/cloudflare-s-cf-cli-1-0-is-out-and-is-now-the-recommended-default-what-changes-f) 有一個文字變數、一個 KV 命名空間與一個 D1 資料庫。尚未安裝專案相依套件時，遷移工具無法判斷 Hono 版本。安裝後執行預演，畫面沒有列出這三項繫結，連相容性日期也與原檔不同。實際轉換卻保留了三項繫結與原日期。最後一次部署預演也列出了預期資源，但沒有上傳 Worker。
+
+另一個容易漏看的檔案是 `package.json`。此次轉換新增了建置指令，原本的 `dev` 與 `deploy` 仍指向 Wrangler。因此，驗收遷移不能只看 `cf build` 的結束狀態；還要核對 CI 實際呼叫的套件指令，以及部署預演列出的資源。
+
+## 值得追蹤的版本
+
+[Cloudflare Vite plugin 2.0](https://developers.cloudflare.com/changelog/post/2026-12-08-general-availability/) 隨 cf 1.0 正式推出。既有非 Vite 專案仍可沿用 Wrangler 的 esbuild 建置流程；公告列出的 Wrangler 最低版本為 4.163.0。cf 成為建議工具與 Wrangler 停止維護是兩件事，本次公告沒有給出 Wrangler 的停止維護日期。
+
+## 參考來源
+
+| 來源 | 日期或查核時間 | 閱讀限制 |
+| --- | --- | --- |
+| [Cloudflare CLI (cf) 1.0 is now generally available](https://developers.cloudflare.com/changelog/post/2026-12-08-general-availability/) | 12 月 8 日 | 免費 |
+| [Cloudflare CLI 1.0 Is Generally Available](https://appdevelopermagazine.com/cloudflare-cli-1.0-is-generally-available/) | 12 月 9 日 | 免費 |
+| [Cloudflare's cf CLI 1.0 is out and is now the recommended default: what changes from Wrangler, and a migration I ran on a Hono Worker](https://rubankarthick.com/blog/cloudflare-s-cf-cli-1-0-is-out-and-is-now-the-recommended-default-what-changes-f) | 12 月 10 日查閱 | 免費 |
+
+## 延伸閱讀方向
+
+- Build Output v1 的目錄結構與 CI 產物保存規則
+- Workers 相容性日期與資源繫結的遷移檢查
