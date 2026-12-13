@@ -1,0 +1,84 @@
+---
+title: "Rolldown 1.5：共用程式碼併入入口後，為什麼還是輸出三個檔案？"
+description: "以雙入口範例檢查 inlineChunks 的輸出，對照官方建置時間與記憶體數據，並說明 WebAssembly 匯入與執行的差別。"
+date: 2026-12-13
+tags: ["daily-digest", "rolldown", "vite", "webassembly"]
+draft: false
+---
+
+## 涵蓋範圍與方法
+
+本期對照版本公告、npm 發行紀錄與第三方雙入口範例，另以 Rolldown 1.5.0 實際列出兩次建置的檔名。效能數字取自官方測試，本次只驗證輸出結構。
+
+## 重大頭條
+
+[Rolldown 1.5.0 於 12 月 10 日發布](https://github.com/rolldown/rolldown/releases/tag/v1.5.0)，將小型共用程式區塊併入入口檔的設定定名為 `inlineChunks`。這項變更讓前端團隊可以用少量重複程式碼換取較少的相依檔案，但驗收時要看瀏覽器載入了什麼。本次雙入口測試中，共用函式的獨立檔案確實消失，輸出目錄的 JavaScript 檔案數卻沒有減少。
+
+## 快速重點
+
+- [雙入口教學](https://onlinelearningportal.website/rolldown-1-5-inline-chunks-wasm-source-imports/)示範了兩個入口如何各自取得同一個格式化函式。若使用者先後造訪兩個入口，第二份函式便不能直接沿用第一個入口檔的快取。
+- [官方效能測試](https://github.com/rolldown/rolldown/releases/tag/v1.5.0)在 Apple M4 Pro 上啟用壓縮並產生 source map。Vite 的 react-dashboard 案例從 1,163 毫秒降至 994 毫秒，記憶體峰值卻只從 1,690 MB 降至 1,676 MB。建置加快不代表 CI 可以等比例縮減記憶體。
+- [WebAssembly 匯入語法](https://github.com/rolldown/rolldown/releases/tag/v1.5.0)可先取得已編譯的模組，再決定何時建立執行個體。匯入成功與模組已開始執行是兩件事。
+
+## 細節說明
+
+### 消失的是哪一個檔案？
+
+以下範例使用 [npm 發布的 1.5.0](https://registry.npmjs.org/rolldown/1.5.0)。為了只比較打包結果，三個模組都由外掛提供，不經過開發伺服器。兩次建置的入口與原始碼相同，只有第二次設定內嵌門檻。
+
+```js
+import { rolldown } from "rolldown";
+
+const sources = {
+  a: 'import {f} from "shared";console.log(f(10))',
+  b: 'import {f} from "shared";console.log(f(20))',
+  shared: "export function f(x){return x.toFixed(2)}",
+};
+
+for (const inline of [false, true]) {
+  const build = await rolldown({
+    input: ["a", "b"],
+    preserveEntrySignatures: false,
+    plugins: [{
+      name: "fixture",
+      resolveId: id => id,
+      load: id => sources[id],
+    }],
+  });
+  const result = await build.generate(
+    inline ? { codeSplitting: { inlineChunks: { maxSize: 10240 } } } : {},
+  );
+  console.log(result.output.map(file => file.fileName));
+  await build.close();
+}
+```
+
+未開啟時，兩個入口之外還有 `shared-1CxhiKJn.js`。開啟後，第三個檔案改為 `rolldown-runtime-Bv2v3oFm.js`。只數檔案會漏看共用模組已不再單獨輸出；只看共用模組消失，又會高估省下的請求。本次沒有量測網路流量。若目標是改善頁面載入，下一步應分別錄下首次開啟入口與切換入口時的網路請求，並保留快取條件。
+
+### 匯入 Wasm 時，誰決定何時執行？
+
+[版本公告](https://github.com/rolldown/rolldown/releases/tag/v1.5.0)列出瀏覽器、Node.js 與 Cloudflare Workers 三種目標環境。一般呼叫端需要的是能執行的匯出函式，但 `import source` 取得的是 `WebAssembly.Module`。這時尚未建立執行個體。下例假設模組匯出 `add`，而且不需要外部匯入物件。若模組依賴外部記憶體，則應在建立執行個體時提供，不必改寫匯入敘述。
+
+```js
+import source compiled from "./add.wasm";
+
+const instance = await WebAssembly.instantiate(compiled);
+console.log(instance.exports.add(1, 2));
+```
+
+## 值得追蹤的版本
+
+[1.5.0 遷移說明](https://github.com/rolldown/rolldown/releases/tag/v1.5.0)將舊名稱 `experimentalInlineCommonChunks` 列為棄用，並建議將 `isolatedDeclarationPlugin` 改為 `rolldown-plugin-dts`。透過 Vite 間接使用 Rolldown 的專案，應核對鎖定檔解析出的版本，再修改設定。
+
+## 參考來源
+
+| 來源 | 日期 | 閱讀限制 |
+| --- | --- | --- |
+| [v1.5.0](https://github.com/rolldown/rolldown/releases/tag/v1.5.0) | 12 月 10 日 | 免費 |
+| [Rolldown 1.5: Faster Builds, Inline Chunks and Wasm Imports](https://onlinelearningportal.website/rolldown-1-5-inline-chunks-wasm-source-imports/) | 12 月 10 日 | 免費 |
+| [rolldown 1.5.0，npm registry](https://registry.npmjs.org/rolldown/1.5.0) | 12 月 13 日查核 | 免費 |
+
+## 延伸閱讀方向
+
+- 多入口網站的瀏覽器快取與重複傳輸成本
+- WebAssembly.Module 與 WebAssembly.Instance 的生命週期
