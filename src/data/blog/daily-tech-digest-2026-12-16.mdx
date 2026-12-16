@@ -1,0 +1,88 @@
+---
+title: "技術日報 2026-12-16：DeepSeek 平行呼叫工具、Claude 小工具授權與職場 AI 人工覆核"
+description: "從重複讀取、背景排程到人事決策，檢視 AI 應用在哪些步驟可以自動執行，哪些操作需要重新確認。"
+date: 2026-12-16
+tags: ["daily-digest", "deepseek", "claude", "javascript", "ai-governance"]
+draft: false
+---
+
+## 涵蓋範圍與方法
+
+本期整理 12 月 14、15 日的模型更新、行動裝置功能與台灣職場指引。產品行為以官方文件為準，另對照媒體報導。程式範例只測試應用程式如何合併請求，不測量模型速度。
+
+## 重大頭條
+
+### DeepSeek 更新 Flash，API 呼叫方式不變
+
+[DeepSeek 的版本公告](https://api-docs.deepseek.com/news/news261214.md)指出，V4.1-Flash-1214 能平行呼叫工具，在輸出長度相近的情況下縮短任務耗時。[TechNode](https://technode.com/2026/12/15/deepseek-updates-v4-1-flash-trained-jointly-on-nvidia-and-huawei-ascend-chips/) 與 [AI.info](https://ai.info/news/deepseek-v41-flash-1214-model-update) 均報導了這次切換。對應用程式而言，即使不用改 API，仍要檢查執行工具的那段程式。若執行器每次只送出一筆請求，第二筆查詢仍得等第一筆回來。
+
+### Claude 主畫面小工具可在 App 關閉後取用資料
+
+[Anthropic 於 12 月 14 日開放測試](https://claude.com/changelog/home-screen-widgets-from-claude)，支援 iPhone、iPad 與 Android。[9to5Mac](https://9to5mac.com/2026/12/14/claude-custom-iphone-home-screen-widgets/) 以會議摘要為例，[MacRumors](https://www.macrumors.com/2026/12/14/claude-custom-home-screen-widgets-iphone/) 也報導了自訂小工具的操作方式。會議結束後若不再需要摘要，得先查明資料是小工具直接讀取，還是另有排程持續產生。移除畫面上的內容未必會停止產生資料的工作。
+
+### 台灣勞動部發布職場 AI 指引
+
+[勞動部](https://www.mol.gov.tw/1607/1632/1633/102661/)於 12 月 15 日發布指引，說明現行法令下的風險，未新增法定義務。[聯合報](https://money.udn.com/money/story/7307/9941854)與[中央社英文網](https://focustaiwan.tw/society/202612150024)分別報導人事決策與解僱限制。招募系統若在主管看到名單前就自動寄出淘汰通知，即使後台保留覆核按鈕，主管也來不及改變結果。
+
+## 快速重點
+
+- [DeepSeek](https://api-docs.deepseek.com/news/news261214.md) 以 DeepSWE v1.1 與 Terminal-Bench 4.1 比較任務表現與耗時。兩者都不能直接換算成特定服務的回應時間。
+- [Claude 測試資格](https://claude.com/changelog/home-screen-widgets-from-claude)涵蓋 Pro、Max 與 Ultra。小工具呼叫 Claude 也會計入用量。
+- [iOS 版](https://support.claude.com/en/articles/18999074-make-your-own-home-screen-widgets-with-claude-for-ios)單一小工具可直接連接一個應用程式，排程工作則能彙整多個來源。
+- [勞動部指引](https://www.mol.gov.tw/1607/1632/1633/102661/)將供應商管理與定期重新評估列入導入後的注意事項。採用代管模型的企業也需要追蹤版本變動。
+
+## 細節說明
+
+### 三個讀取需求，兩次實際呼叫
+
+假設一次會議準備工作要查行事曆、讀取議題清單，再從同一份行事曆擷取出席者。兩個來源可以同時查詢。兩次行事曆讀取若使用相同帳號、權限與時間區間，就能共用同一個尚未完成的 Promise。以下用固定回傳值代替網路服務，讓呼叫次數與結果順序可以分開檢查。
+
+```js
+const read = async id => ({ id });
+const calls = ["calendar", "issues", "calendar"];
+const pending = new Map();
+const results = await Promise.all(calls.map(id => {
+  if (!pending.has(id)) pending.set(id, read(id));
+  return pending.get(id);
+}));
+console.log(pending.size, results.map(x => x.id).join(","));
+```
+
+Bun 執行結果為 `2 calendar,issues,calendar`。Map 只存兩個 Promise，Promise.all 則依輸入順序交回三筆結果。這個 Map 的生命週期只涵蓋一次任務。若改成跨使用者共用，僅以來源名稱當鍵值會讓不同帳號讀到同一份資料。寄信也不適合套用這段邏輯，因為兩封內容相同的信可能代表兩次各自成立的寄送要求。
+
+### 撤銷授權與停止排程是兩個操作
+
+依 [Claude iOS 說明](https://support.claude.com/en/articles/18999074-make-your-own-home-screen-widgets-with-claude-for-ios)，小工具直接使用已連接的應用程式前，必須先取得授權。若授權畫面寫著「Can read and make changes」，按鈕還能執行封存郵件等操作。若內容來自排程工作或對話，小工具不會再為這批內容要求同樣的授權。排程甚至可能使用日後才連接的應用程式。要讓排程停止提供新內容，必須刪除該工作；原始對話仍可能保有副本。
+
+### 覆核要排在通知之前
+
+[勞動部指引](https://www.mol.gov.tw/1607/1632/1633/102661/)區分導入前的風險評估，以及上線後的反映與人工覆核機制。以招募系統為例，模型完成評分後，案件可以進入待審清單，通知服務此時不應收到寄信事件。主管確認或改判後，系統才把決定交給通知服務。驗收時可刻意讓主管改判一筆低分案件，確認求職者沒有先收到拒絕信。稽核紀錄則應能區分模型建議與最後決定，並限制可讀取個人資料的人員。這是實作範例，指引沒有指定軟體架構。
+
+## 值得追蹤的版本與提案
+
+- [V4.1-Flash-1214](https://api-docs.deepseek.com/news/news261214.md)：比較版本時固定工具端的並行上限，分別記錄排隊時間、工具耗時與任務成功率。
+- [iOS 26.4 與 iPadOS 26.4](https://support.claude.com/en/articles/18999074-make-your-own-home-screen-widgets-with-claude-for-ios)：這是官方列出的最低系統版本。若 Claude 已出現在小工具清單卻找不到自訂選項，還要核對 App 版本。
+- [職場 AI 指引](https://www.mol.gov.tw/1607/1632/1633/102661/)：供應商更換模型後，可用相同的測試案件重新檢查人工改判流程。
+
+## 參考來源
+
+日期依各站標示，技術文件列查閱日。各頁查閱時均可免費閱讀。
+
+| 原文 | 日期 | 付費牆 |
+| --- | --- | --- |
+| [DeepSeek-V4.1-Flash-1214: More Autonomy, Less Effort](https://api-docs.deepseek.com/news/news261214.md) | 12/14 | 無 |
+| [DeepSeek updates V4.1 Flash, trained jointly on Nvidia and Huawei Ascend chips](https://technode.com/2026/12/15/deepseek-updates-v4-1-flash-trained-jointly-on-nvidia-and-huawei-ascend-chips/) | 12/15 | 無 |
+| [DeepSeek updates Flash model and retires two API model versions](https://ai.info/news/deepseek-v41-flash-1214-model-update) | 12/13 | 無 |
+| [Ask Claude for a Home Screen widget](https://claude.com/changelog/home-screen-widgets-from-claude) | 12/14 | 無 |
+| [Make your own Home Screen widgets with Claude for iOS](https://support.claude.com/en/articles/18999074-make-your-own-home-screen-widgets-with-claude-for-ios) | 12/16 查閱 | 無 |
+| [Claude can now make custom iPhone Home Screen widgets](https://9to5mac.com/2026/12/14/claude-custom-iphone-home-screen-widgets/) | 12/14 | 無 |
+| [Claude Can Now Build Custom Home Screen Widgets for iPhone and iPad - MacRumors](https://www.macrumors.com/2026/12/14/claude-custom-home-screen-widgets-iphone/) | 12/14 | 無 |
+| [勞動部發布「雇主運用人工智慧之勞動權益保障指引」 掌握AI的創新與效益，保障勞動者權益-勞動部全球資訊網中文網](https://www.mol.gov.tw/1607/1632/1633/102661/) | 12/15 | 無 |
+| [勞動部發布AI指引：企業導入AI不能以取代勞工為目的](https://money.udn.com/money/story/7307/9941854) | 12/15 | 無 |
+| [Taiwan issues workplace AI guidelines, clarifies limits on layoffs - Focus Taiwan](https://focustaiwan.tw/society/202612150024) | 12/15 | 無 |
+
+## 延伸閱讀方向
+
+- 同一請求內共用 Promise 的失敗重試策略
+- 行動裝置撤銷授權後的跨裝置同步
+- 人工改判與通知佇列的交易一致性
