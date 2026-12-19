@@ -1,0 +1,107 @@
+---
+title: "技術日報 2026-12-19：Go 1.28 RC1 拒絕 string(int)，tsrs 7.1 推出首個穩定版"
+description: "用兩版 Go 編譯器實測整數轉字串的差異，拆解 early export 如何縮短建置等待時間，並比較 tsrs 的預設與快速模式。"
+date: 2026-12-19
+tags: ["daily-digest", "go", "typescript", "rust", "oxlint"]
+draft: false
+---
+
+## 涵蓋範圍與方法
+
+本期整理 12 月 17、18 日的編譯器消息。Go 範例在 Linux amd64 上以兩版工具鏈執行，未使用專案的 go.mod。TypeScript 效能數據取自 Oxc 的四個測試專案，未另行重測。
+
+## 重大頭條
+
+### Go 1.28 RC1 把一項 vet 警告改成編譯錯誤
+
+[Go 1.28 發行說明草案](https://go.dev/doc/go1.28)收緊了整數轉字串的規則。過去，將值為 97 的 int 直接轉成字串，結果是字母 a。採用 Go 1.28 語言規則後，同一行程式無法通過編譯。這對維護舊程式的團隊尤其重要：修正方式取決於欄位要存的是十進位數字還是字元，兩者都能通過編譯，只有一種符合原意。[候選版發布紀錄](https://azeemhassni.com/blog/wire-go-1-28-rc-faster-builds/)與 [Hacker News 討論](https://news.ycombinator.com/item?id=50938897)都指向 12 月 17 日。
+
+### tsrs 7.1 首次推出穩定版，預設模式較省記憶體
+
+[Oxc 於 12 月 18 日發布 tsrs 7.1](https://oxc.rs/blog/2026-12-18-tsrs-7-1)，這套工具以 Rust 實作 TypeScript 編譯器與語言伺服器。與 TypeScript 7.1 相比，預設模式在四個專案的記憶體用量峰值低了 49% 至 61%。[TLDR](https://tldr.tech/story/781e0020-4249-4e85-9341-03af523b5a20) 與 [Witty Wires](https://wittywires.com/forums/topic/typescript-compiler-tsrs-reaches-stable-release-with-speed-and-memory-gains-claimed/) 也報導這次發布，效能數字均來自 Oxc。若 CI 經常因記憶體不足而中斷，預設模式比快速模式更值得優先測試。
+
+## 快速重點
+
+- [Go 建置流程](https://go.dev/doc/go1.28)允許下游套件提前開始編譯，無須等上游完成目的碼生成。
+- [Go 語法](https://go.dev/doc/go1.28)允許從指定值的上下文推斷複合常值的型別，連指標也適用。
+- [Oxc 基準測試](https://oxc.rs/blog/2026-12-18-tsrs-7-1)中，預設模式的加速比為 1.3 至 3.0 倍，快速模式為 1.4 至 5.1 倍。開啟快速模式會增加記憶體用量。
+- [Oxlint 整合](https://oxc.rs/blog/2026-12-18-tsrs-7-1)有版本和安裝條件。自 1.92.0 起，若專案已安裝 tsrs，啟用型別感知檢查時就會預設使用 tsrs-lint。
+
+## 細節說明
+
+### 數字 97 和字母 a：兩種修正方式
+
+舊寫法把整數當成 Unicode 碼位。以下程式若用在訂單編號，錯誤早在升級之前就存在。若用在字元對照表，原本的輸出反而可能正確。
+
+```go
+n := 97
+fmt.Println(string(n)) // Go 1.27.5 印出 a；Go 1.28 語言模式拒絕編譯
+```
+
+實測時，將下方完整程式的最後一個輸出改成上述舊寫法。Go 1.27.5 依序印出 97 和 a，go1.28rc1 則在編譯階段指出引數必須是 byte 或 rune。改回以下寫法，候選版也依序印出 97 和 a。
+
+```go
+package main
+
+import (
+    "fmt"
+    "strconv"
+)
+
+func main() {
+    n := 97
+    fmt.Println(strconv.Itoa(n))
+    fmt.Println(string(rune(n)))
+}
+```
+
+第一行輸出交給 strconv.Itoa 產生十進位文字。第二行先轉成 rune，保留按碼位取字元的行為。[草案](https://go.dev/doc/go1.28)還保留了無型別字元常數的例外，因此以下兩行即使代表同一個數值，編譯結果也不同。
+
+```go
+_ = string('a') // 合法
+_ = string(97)  // Go 1.28 語言模式下不合法
+```
+
+### Go 如何讓下游套件提早開工
+
+假設套件 B 匯入 A，編譯 B 需要知道 A 匯出哪些型別與函式。A 完成型別檢查時，這些資訊已經齊備。[early export](https://go.dev/doc/go1.28) 讓編譯器立刻寫出匯出資料並通知建置系統。此時 A 還在產生目的碼，B 已可開始編譯。若專案的相依關係是一條長鏈，每一層都可能省下一段等待時間；若套件幾乎互不相依，能省下的等待就少得多。
+
+[Go 團隊](https://go.dev/doc/go1.28)估計一般建置約快 20%，其中還包括減少泛型編譯工作等改善。這個數字不能全歸給 early export，也不能用來預測只改一個檔案、其餘套件都命中快取的建置時間。
+
+### 比較 tsrs 與 tsc，先檢查兩者報了哪些錯
+
+換編譯器時，最容易漏掉的是只在其中一邊出現的錯誤。以下指令假設專案已在本機安裝 TypeScript 7.1 和 tsrs 7.1。兩次檢查指定同一份設定檔，並依照 [Oxc 的建議](https://oxc.rs/blog/2026-12-18-tsrs-7-1)關閉檔案輸出。第三次才開啟快速模式，以便分辨差異來自編譯器還是執行選項。
+
+```bash
+./node_modules/.bin/tsc --project tsconfig.json --noEmit
+./node_modules/.bin/tsrs --project tsconfig.json --noEmit
+./node_modules/.bin/tsrs --project tsconfig.json --noEmit --fast
+```
+
+先比對檔名、行列位置和診斷代碼，避免把訊息排序差異誤判成漏報。接著分開測量冷快取與暖快取，每輪都從等效的快取狀態開始。若 CI 同時跑多個工作，還要記錄整個容器的記憶體峰值。單一程序跑得快，仍可能因同時執行的工作超出容器上限而失敗。
+
+## 值得追蹤的版本與提案
+
+- [Go 1.28 RC1](https://go.dev/doc/go1.28)：正式版預計於 2027 年 2 月推出。升級測試宜分開記錄工具鏈版本與模組宣告的語言版本。
+- [tsrs 7.1 與 Oxlint 1.92.0](https://oxc.rs/blog/2026-12-18-tsrs-7-1)：若型別感知規則已取得型別資訊，可在同一次執行中回報 TypeScript 錯誤。以下為 Oxc 列出的用法。
+
+```bash
+bun run oxlint --type-aware --type-check
+```
+
+## 參考來源
+
+| 原文 | 日期（來源標示） | 付費牆 |
+| --- | --- | --- |
+| [Go 1.28 Release Notes](https://go.dev/doc/go1.28) | 持續更新的草案 | 無 |
+| [Go 1.28 Release Candidate is released](https://news.ycombinator.com/item?id=50938897) | 2026-12-17 UTC | 無 |
+| [Go 1.28 release candidate ships 20% faster builds](https://azeemhassni.com/blog/wire-go-1-28-rc-faster-builds/) | 2026-12-18 | 無 |
+| [tsrs 7.1: TypeScript in Rust](https://oxc.rs/blog/2026-12-18-tsrs-7-1) | 2026-12-18 | 無 |
+| [TypeScript compiler tsrs reaches stable release, with speed and memory gains claimed](https://wittywires.com/forums/topic/typescript-compiler-tsrs-reaches-stable-release-with-speed-and-memory-gains-claimed/) | 2026-12-18 | 無 |
+| [Tsrs 7.1 stable release beats TypeScript 7.1](https://tldr.tech/story/781e0020-4249-4e85-9341-03af523b5a20) | 頁面未標日期 | 無 |
+
+## 延伸閱讀方向
+
+- Go 模組語言版本與編譯器版本的差異
+- 套件相依圖的關鍵路徑與建置平行度
+- TypeScript 診斷差異比對與增量快取隔離
