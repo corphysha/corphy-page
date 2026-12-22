@@ -1,0 +1,101 @@
+---
+title: "技術日報 2026-12-22：OpenWrt 修補管理介面漏洞，Git 2.98 加快物件檢查，Linux 7.4 發布"
+description: "OpenWrt 25.12.7 修補免登入即可取得 root 權限的漏洞。Git 2.98 可跳過未變動的目錄樹，Linux 7.4 則讓 NVMe 直接存取 DMA-BUF。"
+date: 2026-12-22
+tags: ["daily-digest", "openwrt", "git", "linux"]
+draft: false
+---
+
+## 涵蓋範圍與方法
+
+本期整理台北時間 12 月 22 日上午 9 時前 96 小時內的發行消息，依專案公告與技術媒體報導核對版本及適用條件。Git 效能數據來自 GitHub 的伺服器，未在本機重測。
+
+## 重大頭條
+
+### OpenWrt 25.12.7 修補 uhttpd 漏洞，內網也有風險
+
+[OpenWrt 發行公告](https://forum.openwrt.org/t/openwrt-25-12-7-service-release/256519)指出，只要能連到受影響的網頁管理介面，攻擊者就可能在未登入的情況下以 root 權限執行命令。[LWN](https://lwn.net/Articles/1115634/) 提醒，預設防火牆會擋下來自 WAN 的連線。這道防線保護不到允許存取管理介面的內網，因此即使路由器沒有開放外部管理，也應優先更新。
+
+### Git 2.98 讓小幅修改不必逐一檢查整棵目錄樹
+
+[GitHub](https://blog.github.com/open-source/git/highlights-from-git-2-98/) 在 11 個大型單一儲存庫採用增量檢查後，物件連通性檢查耗用的 CPU 時間減少 68% 至 98%。這項數字只計算檢查階段，沒有包含網路傳輸。對每天接收大量小幅修改的代管服務而言，最值得量測的是接收端每次 push 花在檢查物件上的時間。
+
+### Linux 7.4 讓 GPU 緩衝區與 NVMe 之間少一次複製
+
+[Linux 7.4 已正式發布](https://lwn.net/Articles/1115143/)。[CNX Software](https://www.cnx-software.com/2026/12/20/linux-7-4-release-main-changes-arm-risc-v-and-mips-architectures/) 指出，io_uring 現在能搭配 DMA-BUF，直接在 GPU 記憶體與 NVMe 區塊裝置之間傳送資料。錄影程式若能使用這條路徑，就不必先把每一幀複製到主記憶體，再送往儲存裝置。
+
+## 快速重點
+
+- [OpenWrt 25.12.7](https://forum.openwrt.org/t/openwrt-25-12-7-service-release/256519) 將核心更新至 6.12.122。
+- [OpenWrt 安全性公告](https://forum.openwrt.org/t/openwrt-25-12-7-service-release/256519)也列出 dnsmasq、odhcpd 與 hostapd 的修補項目。
+- [Git 2.98](https://blog.github.com/open-source/git/highlights-from-git-2-98/) 收錄 161 位貢獻者的 707 筆非合併提交。
+- [Git 的實驗性 history 命令](https://www.phoronix.com/news/Git-2.98-Released)新增 squash 子命令，可將一段提交歷史合併成一筆。
+- [GitLab](https://about.gitlab.com/blog/whats-new-in-git-2-98-0/) 說明 Git 2.98 如何修正追蹤單一檔案更名歷史時的效能退步。
+- [AMDGPU](https://www.phoronix.com/news/Linux-7.4-Released) 預設啟用 HDMI 2.1，支援的硬體可透過 [FRL](https://www.cnx-software.com/2026/12/20/linux-7-4-release-main-changes-arm-risc-v-and-mips-architectures/) 輸出 4K 120 Hz。
+- [Linux 7.4](https://www.cnx-software.com/2026/12/20/linux-7-4-release-main-changes-arm-risc-v-and-mips-architectures/) 移除以 C 撰寫的 Android Binder 驅動程式，保留 Rust 實作。
+- [sched_ext](https://lwn.net/Articles/1115143/) 排程器可使用延遲搶占與代理執行。
+- [BPF 驗證器](https://lwn.net/Articles/1115143/)改進了迴圈檢查。
+- [TCP ROCCET](https://www.cnx-software.com/2026/12/20/linux-7-4-release-main-changes-arm-risc-v-and-mips-architectures/) 以 CUBIC 為基礎，利用往返時間與確認封包抵達速率判斷行動網路的緩衝區是否即將塞滿。
+
+## 細節說明
+
+### 管理網段的界線比登入頁更重要
+
+安裝 LuCI 的 OpenWrt 系統預設啟用 uhttpd。[Linuxiac](https://linuxiac.com/openwrt-25-12-7-fixes-critical-flaw-allowing-unauthenticated-root-access/) 報導，這次最嚴重的漏洞出在 LuCI 使用的 ubus JSON-RPC 端點，涉及堆積記憶體損毀。由於問題發生在身分驗證之前，更換管理密碼無法修補漏洞。
+
+盤點時，第一個問題是哪些網段能連到路由器的管理介面。假設訪客無線網路與辦公網路分屬不同子網，兩者仍可能各自獲准連到路由器本身。只確認訪客無法連到辦公電腦，無法排除這種情況。維護人員可先限制管理介面的來源網段，再依[官方映像檔選擇器](https://firmware-selector.openwrt.org/?version=25.12.7)核對機型與硬體版本，安排完整更新。
+
+### Git 怎麼知道哪些目錄可以跳過
+
+一次提交若只改了 docs 內的檔案，根目錄樹的物件識別碼會改變，但同層的 src 目錄樹仍可沿用舊識別碼。[增量演算法](https://blog.github.com/open-source/git/highlights-from-git-2-98/)由舊到新走訪新收到的提交，逐一比對每筆提交與父提交的目錄樹。只要 src 的識別碼相同，Git 做一次比較就能略過整個子目錄。遇到識別碼不同的項目，Git 才繼續往下檢查，確認所需物件都已到齊。
+
+代價在於每筆提交都要比對。一次接收大量提交時，完整檢查反而可能比較快。Git 2.98 預設仍採用 full。以下設定只影響目前的儲存庫，若要改善伺服器接收 push 的效能，設定位置應在接收端。
+
+```bash
+git config --local transfer.connectivityCheck auto
+git config --local --get transfer.connectivityCheck
+```
+
+auto 預設在收到不超過 1,000 筆提交時採用增量檢查，超過門檻就改用完整檢查。複製儲存庫、首次推送到空儲存庫，以及會改變淺層複本邊界的 fetch，一律走完整檢查。因此，拿空儲存庫測試首次推送，測不到增量演算法的效果。
+
+### NVMe 區塊裝置與一般檔案的差別
+
+以錄影為例，GPU 產生畫面後，應用程式得把緩衝區裡的資料送到磁碟。DMA-BUF 讓不同驅動程式共用緩衝區。Linux 7.4 的 io_uring 支援讓符合條件的裝置直接搬移資料，省下主記憶體中轉的頻寬。
+
+[這一版的限制](https://www.cnx-software.com/2026/12/20/linux-7-4-release-main-changes-arm-risc-v-and-mips-architectures/)在儲存端。核心支援的是 NVMe 區塊裝置，檔案系統上的一般檔案尚未提供同樣的直接 I/O 路徑。即使錄影目錄位於 NVMe SSD，程式開啟的仍是檔案。評估效能前，必須先確認程式實際使用哪一種介面。
+
+## 值得追蹤的版本與提案
+
+[Git 2.98 的實驗性物件儲存設定](https://about.gitlab.com/blog/whats-new-in-git-2-98-0/)允許新儲存庫把物件放到指定路徑。目前 Git 只內建 files 後端，仍以鬆散物件與封裝檔儲存資料。以下範例在暫存目錄建立新儲存庫，並查詢 Git 記錄的路徑。
+
+```bash
+base=$(mktemp -d) || exit 1
+mkdir "$base/objects"
+git init --object-storage-format="files://$base/objects" "$base/repo"
+git -C "$base/repo" rev-parse --show-object-storage-format
+```
+
+直接修改既有儲存庫的 extensions.objectStorage 不會搬移物件，反而可能讓 Git 找不到原有歷史。[後續發行計畫](https://linuxiac.com/git-2-98-released-with-faster-pushes-ahead-of-git-3-0/)預計先推出 2.99，再同步發布 2.99.1 與 3.0.0。兩版預計包含相同的錯誤修正，只有 3.0.0 啟用不相容變更。
+
+## 參考來源
+
+日期依各站原文。付費牆欄以本期引用段落能否公開閱讀為準。
+
+| 原文 | 日期 | 付費牆 |
+| --- | --- | --- |
+| [OpenWrt 25.12.7 - Service Release](https://forum.openwrt.org/t/openwrt-25-12-7-service-release/256519) | 2026-12-21 | 無 |
+| [OpenWrt 25.12.7 fixes critical vulnerability](https://lwn.net/Articles/1115634/) | 2026-12-21 | 無 |
+| [OpenWrt 25.12.7 Fixes Critical Flaw Allowing Unauthenticated Root Access](https://linuxiac.com/openwrt-25-12-7-fixes-critical-flaw-allowing-unauthenticated-root-access/) | 2026-12-21 | 無 |
+| [Highlights from Git 2.98](https://blog.github.com/open-source/git/highlights-from-git-2-98/) | 2026-12-21 | 無 |
+| [What's new in Git 2.98.0?](https://about.gitlab.com/blog/whats-new-in-git-2-98-0/) | 2026-12-21 | 無 |
+| [Git 2.98 Released In Closing In On Git 3.0](https://www.phoronix.com/news/Git-2.98-Released) | 2026-12-21 | 無 |
+| [Git 2.98 Released With Faster Pushes Ahead of Git 3.0](https://linuxiac.com/git-2-98-released-with-faster-pushes-ahead-of-git-3-0/) | 2026-12-21 | 無 |
+| [The 7.4 kernel has been released](https://lwn.net/Articles/1115143/) | 2026-12-20 | 無 |
+| [Linux 7.4 Released With Greater Performance, AMD HDMI 2.1 By Default & New Hardware](https://www.phoronix.com/news/Linux-7.4-Released) | 2026-12-20 | 無 |
+| [Linux 7.4 release - Main changes, Arm, RISC-V, and MIPS architectures](https://www.cnx-software.com/2026/12/20/linux-7-4-release-main-changes-arm-risc-v-and-mips-architectures/) | 2026-12-20 | 無 |
+
+## 延伸閱讀方向
+
+- OpenWrt 防火牆的輸入規則與轉送規則
+- Git 目錄樹的物件共用與連通性檢查
+- DMA-BUF 的緩衝區共享與同步機制
