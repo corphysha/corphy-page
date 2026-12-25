@@ -1,0 +1,103 @@
+---
+title: "技術日報 2026-12-25：coreboot 支援 Ampere Altra，Blood 公開編譯器，Kwi 加入分割窗格"
+description: "Ampere Altra 的韌體映像檔為何建置成功卻無法開機？Blood 如何判斷哪些測試得重跑？Kwi 0.3.0 又如何從命令列指定分割位置？"
+date: 2026-12-25
+tags: ["daily-digest", "coreboot", "blood", "kde"]
+draft: false
+---
+
+## 涵蓋範圍與方法
+
+本期核對台北時間 12 月 21 日至 25 日上午 9 時之間的專案公告、發行紀錄與技術報導。硬體支援以專案列出的開機條件為準，Blood 的增量檢查以首個公開版本為準。
+
+## 重大頭條
+
+### coreboot 26.12 支援 Ampere Altra，建置成功仍可能無法開機
+
+[coreboot 發行公告](https://blogs.coreboot.org/blog/2026/12/24/announcing-coreboot-26-12/)列出 Ampere Altra 與 Altra Max 的開機條件。缺少主機板設定、Ampere 的 Trusted Firmware-A 或受信任的 BL33 簽署金鑰時，建置工具仍可產出映像檔，只會發出警告。對維護韌體的團隊而言，若自動化流程只看結束狀態，就可能把無法開機的檔案送進燒錄站。
+
+### Blood 首次公開編譯器，修改函式後可沿用部分檢查結果
+
+Anomaly 發布 [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19)，開發者可在 Linux 與 Apple Silicon Mac 上自行編譯程式。[RuntimeWire](https://runtimewire.com/article/anomaly-blood-compiler-public-release) 指出，編譯器會沿用先前的檢查結果，並重跑受影響的測試。這兩項工作的影響範圍不同。即使呼叫端的型別仍然正確，函式的新行為也可能讓測試失敗。
+
+### Kwi 0.3.0 讓分頁與窗格互換
+
+[KDE 開發者 Eike Hein 公布的更新清單](https://planet.kde.org/eike-hein-2026-12-22-kwi-v0-3-0-is-out/)加入水平、垂直與自動分割。[Linuxiac](https://linuxiac.com/kdes-kwi-terminal-emulator-gets-its-most-requested-feature/) 指出，預設快捷鍵沿用 Konsole 的配置。開發者可以把原本分屬兩個視窗的建置紀錄與測試輸出拖到同一分頁並排比對，無須重開終端機工作階段。
+
+## 快速重點
+
+- [coreboot](https://blogs.coreboot.org/blog/2026/12/24/announcing-coreboot-26-12/) 將 AMD Turin 支援擴及多處理器插槽系統。
+- [Phoronix](https://www.phoronix.com/news/Coreboot-26.12-Released) 報導這次新增的 Arm 伺服器支援涵蓋 Altra 與 Altra Max。
+- [coreboot 貢獻規範](https://blogs.coreboot.org/blog/2026/12/24/announcing-coreboot-26-12/)取消強制加註 `AI-generated` 的要求，由簽署提交紀錄的人負責。
+- [Gerrit 審查規則](https://blogs.coreboot.org/blog/2026/12/24/announcing-coreboot-26-12/)允許開發者逐項確認後，交由代理程式回覆 `Done` 或 `Ack`。其他給人工審查者的回覆仍須由人撰寫。
+- [Blood 的 Linux 套件](https://github.com/anomalyco/blood/releases/tag/v0.0.19)要求 glibc 2.27 以上及 Clang 16 以上，不支援 musl。
+- [Blood 的 x86-64 版本](https://github.com/anomalyco/blood/releases/tag/v0.0.19)以 x86-64-v3 為目標，部署前須確認處理器支援 AVX2、BMI2 等指令集。
+- [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) 預設關閉本機命令紀錄，須明確啟用 `BLOOD_CALLS`。
+- [Kwi](https://planet.kde.org/eike-hein-2026-12-22-kwi-v0-3-0-is-out/) 修正 0.2.0 部分字形扭曲的問題，並改善部分非整數縮放比例下的顯示效果。
+- [Kwi 的文字選取](https://planet.kde.org/eike-hein-2026-12-22-kwi-v0-3-0-is-out/)調整連按滑鼠時的斷詞方式，方便選取完整的 IPv6 與 MAC 位址。
+- [Kwi](https://planet.kde.org/eike-hein-2026-12-22-kwi-v0-3-0-is-out/) 修正搭配 Qt 6.12.1 以上版本時，緩慢拖曳捲軸的問題。
+
+## 細節說明
+
+### Altra 在進入 coreboot 前就完成記憶體訓練
+
+在 Altra 平台上，Ampere 的 Trusted Firmware-A 先完成 DRAM 訓練，再以 Arm 的 EL2 特權層級進入 coreboot 的 bootblock。此時主記憶體已可使用，bootblock 能直接載入 ramstage，省去 romstage。讀取下一階段的程式仍有一道限制。非安全世界看不到 SPI 快閃記憶體的記憶體映射，因此 coreboot 必須透過 TF-A 的 Standalone MM SPI-NOR 服務讀取內容。[專案文件](https://blogs.coreboot.org/blog/2026/12/24/announcing-coreboot-26-12/)也指出，bootblock 會從 TF-A 傳入的 HOB 取得 DRAM 資訊。排查早期開機故障時，韌體交接時的記憶體資訊和 SPI 服務都值得檢查。
+
+### 型別檢查可以沿用，測試仍得重跑
+
+[Blood 的增量檢查示例](https://anotherdns.com/blog/blood-0-0-19-self-hosting-incremental-checker-tested)將函式簽章與實作分開追蹤。以下用 Python 示意同一組呼叫關係，兩版函式接受與回傳的型別完全相同。
+
+```python
+# 修改前
+def shipping(total: int) -> int:
+    return 0 if total > 1000 else 60
+
+# 修改後
+def shipping(total: int) -> int:
+    return 0 if total >= 1000 else 60
+
+def receipt(total: int) -> int:
+    return total + shipping(total)
+
+assert receipt(1000) == 1000
+```
+
+第一版在訂單剛好達到門檻時仍收運費，第二版才免運。`receipt` 依賴的簽章沒有變，編譯器可以沿用它的型別檢查結果。測試卻會經由 `receipt` 呼叫到改過的 `shipping`，因此必須重跑。若只統計重新檢查的函式數量，就會低估這次修改觸及的測試範圍。
+
+### 從命令列指定 Kwi 的分割位置
+
+[Kwi 的命令列介面](https://planet.kde.org/eike-hein-2026-12-22-kwi-v0-3-0-is-out/)以工作階段識別碼指定分割目標。以下命令在目前的 Kwi 工作階段右側開啟新窗格。
+
+```bash
+kwi --split right --target "$KWI_SESSION_ID"
+```
+
+`--split` 決定方向，`--target` 則指定要分割哪個工作階段。從 Kwi 以外的環境啟動指令碼時，不能假設這個變數已有值。需要暫時看清完整的編譯錯誤時，可將單一窗格最大化，讀完後再還原。若要把輸出移到第二台螢幕，還能直接把窗格拆成獨立視窗。
+
+## 值得追蹤的版本與提案
+
+- [coreboot 27.03](https://blogs.coreboot.org/blog/2026/12/24/announcing-coreboot-26-12/) 預定於 2027 年 3 月中旬發布。
+- [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) 仍屬 pre-alpha，1.0 前不保證向下相容。公開的第二階段自我編譯檢查涵蓋 Linux x86-64 與 macOS arm64，尚不能逐位元組重現官方套件。
+
+## 參考來源
+
+日期依各站標示，GitHub 採 UTC。下列頁面查閱時均未遇付費牆。
+
+| 日期 | 原文 |
+| --- | --- |
+| 12/24 | [Announcing coreboot 26.12](https://blogs.coreboot.org/blog/2026/12/24/announcing-coreboot-26-12/) |
+| 12/24 | [Coreboot 26.12 Released With Updated AI Rules, New AMD EPYC Motherboards](https://www.phoronix.com/news/Coreboot-26.12-Released) |
+| 12/24 | [coreboot 26.12: ThinkPad T61 läuft, gekaufte Framework-Laptops nicht](https://www.blogspan.net/coreboot-26-12-thinkpad-framework/) |
+| 12/22 | [v0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19) |
+| 12/22 | [Anomaly opens Blood's compiler so developers can build their own programs](https://runtimewire.com/article/anomaly-blood-compiler-public-release) |
+| 12/24 | [Blood, Anomaly's new systems language, explained](https://radixical.com/blood-language-self-hosted-compiler) |
+| 12/22 | [A self-hosting compiler that reuses checks, not just code](https://anotherdns.com/blog/blood-0-0-19-self-hosting-incremental-checker-tested) |
+| 12/22 | [Kwi v0.3.0 is out!](https://planet.kde.org/eike-hein-2026-12-22-kwi-v0-3-0-is-out/) |
+| 12/23 | [KDE’s Kwi Terminal Emulator Gets Its Most Requested Feature](https://linuxiac.com/kdes-kwi-terminal-emulator-gets-its-most-requested-feature/) |
+| 12/23 | [Kwi 0.3 lets you split one terminal tab into panes](https://freewares.org/news/kwi-0-3-terminal-split-panes) |
+
+## 延伸閱讀方向
+
+- Arm EL2 與 TF-A 的韌體交接流程
+- 增量編譯的快取失效條件與測試相依圖
+- 終端機的窗格樹與工作階段識別碼
